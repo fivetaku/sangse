@@ -34,7 +34,7 @@ class HumanizeApprovalTests(unittest.TestCase):
 
     def invoke(self, *args: str):
         return subprocess.run([sys.executable, str(SCRIPT), str(self.base), *args],
-                              env=self.env, capture_output=True, text=True, timeout=15)
+                              env=self.env, capture_output=True, text=True, timeout=15, encoding="utf-8")
 
     def generate(self, body: str = "가방에 쏙 담아요"):
         self.response.write_text(json.dumps({"cuts": [{"id": "C01", "body": [body]}]}),
@@ -153,17 +153,23 @@ class HumanizeApprovalTests(unittest.TestCase):
                 self.assert_failure("APPLY_FLAGS", *args)
 
     def fake_codex(self, ok_model: str):
-        """ok_model로 부를 때만 응답을 쓰고, 그 외에는 용량 초과로 실패하는 가짜 codex."""
-        script = self.bin / "codex"
-        script.write_text(
-            "#!/bin/bash\n"
-            'echo call >> "${0%/*}/calls.log"\n'
-            'out=""; model=""\n'
-            'while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; -m) model="$2"; shift 2;; *) shift;; esac; done\n'
-            f'if [ "$model" != "{ok_model}" ]; then echo "ERROR: Selected model is at capacity" >&2; exit 1; fi\n'
-            """printf '%s' '{"cuts":[{"id":"C01","body":["가방에 쏙 담아요"]}]}' > "$out"\n""",
-            encoding="utf-8")
-        script.chmod(0o755)
+        """ok_model로 부를 때만 응답을 쓰고, 그 외에는 용량 초과로 실패하는 가짜 codex. 받은 지시를 prompt.txt에 남긴다."""
+        body = f"""import os, sys
+here, args = {str(self.bin)!r}, sys.argv[1:]
+open(os.path.join(here, "calls.log"), "a").write("call\\n")
+prompt = sys.stdin.buffer.read().decode("utf-8") if args[-1] == "-" else args[-1]
+open(os.path.join(here, "prompt.txt"), "w", encoding="utf-8").write(prompt)
+if "-m" not in args or args[args.index("-m") + 1] != {ok_model!r}:
+    sys.exit("ERROR: Selected model is at capacity")
+with open(args[args.index("-o") + 1], "w", encoding="utf-8") as f:
+    f.write('{{"cuts":[{{"id":"C01","body":["가방에 쏙 담아요"]}}]}}')
+"""
+        if os.name == "nt":  # npm이 윈도우에 까는 모양
+            (self.bin / "codex.py").write_text(body, encoding="utf-8")
+            (self.bin / "codex.cmd").write_text(f'@"{sys.executable}" "%~dp0codex.py" %*\n', encoding="utf-8")
+        else:
+            (self.bin / "codex").write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+            (self.bin / "codex").chmod(0o755)
         return self.bin / "calls.log"
 
     def test_capacity_falls_back_and_saves_response(self):
@@ -176,6 +182,8 @@ class HumanizeApprovalTests(unittest.TestCase):
         self.assertEqual(report["model"], "gpt-6-sol")
         saved = json.loads((self.base / report["response"]).read_text(encoding="utf-8"))
         self.assertEqual(saved["cuts"][0]["body"], ["가방에 쏙 담아요"])
+        # 여러 줄 지시가 첫 줄에서 잘리지 않고 끝까지 간다
+        self.assertIn("가방에 담아요", (self.bin / "prompt.txt").read_text(encoding="utf-8"))
 
     def test_capacity_without_fallback_fails_after_one_call(self):
         calls = self.fake_codex("never")

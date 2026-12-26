@@ -3,10 +3,15 @@
 check_numbers accepts parsed cut fields and the two source documents. Source
 approvals and calculations are human-reviewed inputs; no formula is evaluated.
 """
+from __future__ import annotations
+
 from collections.abc import Iterator, Mapping, Sequence
 import json
 import re
-from typing import Literal, TypeAlias, TypedDict, cast
+from typing import TYPE_CHECKING, Literal, TypedDict, Union, cast
+
+if TYPE_CHECKING:
+    from typing import TypeAlias  # 3.10+
 
 
 class NumericalCut(TypedDict):
@@ -17,7 +22,7 @@ class NumericalCut(TypedDict):
 
 
 Status: TypeAlias = Literal["PASS", "WARN", "FAIL"]
-JSONValue: TypeAlias = str | int | float | bool | None | list["JSONValue"] | dict[str, "JSONValue"]
+JSONValue: TypeAlias = Union[str, int, float, bool, None, list["JSONValue"], dict[str, "JSONValue"]]
 PH_RE = re.compile(r"\[(자료 필요|선택|이미지 생성 실패)[^\]]*\]")
 FACT_BLOCK = re.compile(r"^```quantitative-facts\s*\n(.*?)^```\s*$", re.M | re.S)
 NON_COPY = {"image", "visual", "text_pos", "bg"}

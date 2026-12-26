@@ -158,9 +158,9 @@ def main():
     env = dict(os.environ)
     if node_paths:
         env["NODE_PATH"] = os.pathsep.join(node_paths + [env.get("NODE_PATH", "")]).strip(os.pathsep)
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as f:
         f.write(JS); js_path = f.name
-    proc = subprocess.run(["node", js_path, base, widths, full], capture_output=True, text=True, env=env)
+    proc = subprocess.run(["node", js_path, base, widths, full], capture_output=True, text=True, env=env, encoding="utf-8", errors="replace")
     os.unlink(js_path)
     if proc.returncode == 3:
         print("ERROR: playwright 미설치 — `mkdir -p ~/.insane-search/node && cd ~/.insane-search/node && npm i playwright` 또는 SANGSE_NODE_MODULES 지정", file=sys.stderr); sys.exit(3)
@@ -205,4 +205,7 @@ def main():
 
 
 if __name__ == "__main__":
+    for _s in (sys.stdin, sys.stdout, sys.stderr):  # 윈도우의 파이프 기본 글자 방식(cp949·cp1252)은 ✓·—·이모지나 한글에서 멈춘다
+        if hasattr(_s, "reconfigure"):
+            _s.reconfigure(encoding="utf-8", errors="replace")
     main()

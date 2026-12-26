@@ -231,13 +231,15 @@ def run_codex(prompt, model, timeout):
     cmd = [codex_bin(), "exec", "--skip-git-repo-check", "--sandbox", "read-only", "-o", out_path]
     if model:
         cmd += ["-m", model]
-    cmd.append(prompt)
+    by_stdin = os.name == "nt"  # npm으로 깐 codex.cmd는 여러 줄 인자를 첫 줄에서 자른다. "-"면 표준 입력에서 읽는다
+    cmd.append("-" if by_stdin else prompt)
     env = dict(os.environ)
     if os.environ.get("SANGSE_KEEP_PROXY", "0") != "1":
         for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
             env.pop(k, None)
     try:
-        r = subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+        feed = {"input": prompt} if by_stdin else {"stdin": subprocess.DEVNULL}
+        r = subprocess.run(cmd, env=env, **feed, capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
     except subprocess.TimeoutExpired:
         sys.exit(f"ERROR: codex exec {timeout}s 타임아웃")
     if r.returncode != 0 or not os.path.exists(out_path):
@@ -376,7 +378,8 @@ def main():
     new_all = "\n".join(cut_text(c) for c in new_cuts)
     change_rate = round(1 - difflib.SequenceMatcher(None, old_all, new_all).ratio(), 3)
     out_md = render(header, new_cuts)
-    open(os.path.join(base, "cuts.humanized.md"), "w", encoding="utf-8").write(out_md)
+    # 바이트로 저장한다 — 글로 저장하면 윈도우에서 줄 끝이 바뀌어 아래 output_sha256과 어긋나고 --apply가 늘 막힌다
+    _ = (Path(base) / "cuts.humanized.md").write_bytes(out_md.encode("utf-8"))
     report = {
         "cuts": len(cuts), "accepted": accepted, "rejected": rejected, "unchanged": unchanged,
         "change_rate": change_rate, "change_rate_warn": change_rate > 0.5,
@@ -394,4 +397,7 @@ def main():
 
 
 if __name__ == "__main__":
+    for _s in (sys.stdin, sys.stdout, sys.stderr):  # 윈도우의 파이프 기본 글자 방식(cp949·cp1252)은 ✓·—·이모지나 한글에서 멈춘다
+        if hasattr(_s, "reconfigure"):
+            _s.reconfigure(encoding="utf-8", errors="replace")
     main()
